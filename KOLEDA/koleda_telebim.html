@@ -785,6 +785,27 @@ PZS REDA - PZS 4 WEJHEROWO | 3:0"></textarea>
             <div class="card" style="border: 2px solid #00f5d4; background: rgba(0, 245, 212, 0.08); margin-top: 12px;">
     <h3 style="color: #00f5d4; margin-top: 0;">💡 LIGHT SHOW / REFLEKTORY LED (TELEBIM)</h3>
     <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px;">
+        <button class="btn" style="background:linear-gradient(90deg, #00f5d4, #3a86ff); color:#050811; font-weight:900; grid-column: span 2;" onclick="triggerLightShow('automix')">🎛️ AUTO-SHOW (AUTOMATYCZNA ZMIANA EFEKTÓW)</button>
+        <div style="grid-column: span 2; background: rgba(15, 23, 42, 0.9); border: 1px solid #38bdf8; border-radius: 8px; padding: 10px; margin-top: 6px;">
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+        <button type="button" id="btn-auto-audio" class="btn" style="flex:1; background:#0284c7; color:#fff; font-weight:900;" onclick="toggleAutoAudioSync()">
+            🎙️ AUTO-AUDIO (BEHRINGER LIVE): WYŁ.
+        </button>
+        <select id="audio-input-select" style="background:#1e293b; color:#fff; border:1px solid #475569; padding:7px; border-radius:6px; font-size:12px; max-width:210px;">
+            <option value="">Domyślne wejście (Behringer)</option>
+        </select>
+    </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; font-size:12px; color:#94a3b8; gap:8px; flex-wrap:wrap;">
+        <span>Tempo: <strong id="live-detected-bpm" style="color:#ffd60a; font-size:14px;">--- BPM</strong></span>
+        <span>Tryb: <strong id="live-detected-energy" style="color:#38bdf8;">CZEKAM...</strong></span>
+        <div style="display:flex; align-items:center; gap:6px;">
+            <label for="audio-gain-slider" style="font-size:11px;">Czułość:</label>
+            <input type="range" id="audio-gain-slider" min="0.2" max="1.5" step="0.05" value="0.55" style="width:75px; accent-color:#ffd60a;">
+                        <div style="width:85px; height:8px; background:#1e293b; border-radius:4px; overflow:hidden;">
+                <div id="live-bass-meter" style="width:0%; height:100%; background:#22c55e; transition:width 0.06s;"></div>
+            </div>
+        </div>
+    </div>
         <button class="btn" style="background:#ffffff; color:#000; font-weight:900;" onclick="triggerLightShow('strobe')">⚡ STROBOSKOP</button>
         <button class="btn" style="background:#d90429; color:#fff; font-weight:900;" onclick="triggerLightShow('colors')">🔥 BARWY SZKOŁY</button>
         <button class="btn" style="background:#3a86ff; color:#fff; font-weight:900;" onclick="triggerLightShow('scanner')">🌀 GŁOWICE RUCHOME (WIR)</button>
@@ -1015,6 +1036,18 @@ function switchTheme(theme){
     pub("theme", { theme: theme }, true);
     pub("telebim", { action: 'setTheme', theme: theme });
     hideSlidesOnScreen();
+
+    if (theme !== 'tytani') {
+        if (typeof stopTytaniAdsLoop === 'function') stopTytaniAdsLoop();
+        pub("tytani_ads", { action: 'stop' });
+
+        if (typeof slidesArray !== 'undefined' && slidesArray.length > 0) {
+            pub("slides_meta", { count: slidesArray.length, activeIdx: -1 }, true);
+            slidesArray.forEach((imgData, i) => {
+                setTimeout(() => pub("slide_item/" + i, { idx: i, img: imgData }, true), i * 100);
+            });
+        }
+    }
 }
 
 function applyMainSlideLocal(dataUrl){
@@ -1191,9 +1224,16 @@ function selectSlide(idx){
     if(isTournamentBoardOpen) hideTournamentBoard(true);
     isTournamentBoardOpen = false;
     toggleClapScreen(false);
-    currentSlideIdx=idx;
+    if (typeof stopTytaniAdsLoop === 'function') stopTytaniAdsLoop();
+    pub("tytani_ads", { action: 'stop' });
+
+    currentSlideIdx = idx;
     updateSlideSelectionUI();
-    pub("pdf", { action: 'showSlideIdx', idx: idx });
+
+    // Nadpisujemy stary retained slajd Tytanów na serwerze MQTT aktualnym slajdem szkolnym/sportowym:
+    pub("slides_meta", { count: slidesArray.length, activeIdx: idx }, true);
+    pub("slide_item/" + idx, { idx: idx, img: slidesArray[idx] }, true);
+    pub("pdf", { action: 'showSlideIdx', idx: idx, img: slidesArray[idx] });
     pub("activeslide", { activeIdx: idx }, true);
 }
 
@@ -3147,6 +3187,232 @@ window.handleKissCamMessage = function(d){
         }
     }
 };
+// === SILNIK AUTO-AUDIO (BEHRINGER U-PHORIA UMC202HD -> AUTOMATYCZNE BPM I DOBÓR EFEKTÓW) ===
+let autoAudioCtx = null;
+let autoAudioStream = null;
+let autoAudioRaf = null;
+let isAutoAudioActive = false;
+
+async function refreshAudioDevicesList() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const sel = document.getElementById('audio-input-select');
+        if (!sel) return;
+        const inputs = devices.filter(d => d.kind === 'audioinput');
+        sel.innerHTML = `
+            <option value="__SYSTEM_AUDIO__">🖥️ Dźwięk systemu / Przeglądarki (Wyjście)</option>
+            <option value="">🎙️ Domyślne wejście (Behringer UMC202HD)</option>
+        `;
+        inputs.forEach(dev => {
+            const opt = document.createElement('option');
+            opt.value = dev.deviceId;
+            opt.text = dev.label || `Wejście audio ${sel.length}`;
+            if ((dev.label || '').toLowerCase().includes('behringer') || (dev.label || '').toLowerCase().includes('umc')) {
+                opt.selected = true;
+            }
+            sel.appendChild(opt);
+        });
+    } catch(e) {}
+}
+refreshAudioDevicesList();
+
+async function toggleAutoAudioSync() {
+    const btn = document.getElementById('btn-auto-audio');
+    if (isAutoAudioActive) {
+        isAutoAudioActive = false;
+        cancelAnimationFrame(autoAudioRaf);
+        if (autoAudioStream) autoAudioStream.getTracks().forEach(t => t.stop());
+        if (autoAudioCtx) autoAudioCtx.close();
+        autoAudioCtx = null;
+        if (btn) {
+            btn.style.background = '#0284c7';
+            btn.innerText = '🎙️ AUTO-AUDIO (BEHRINGER LIVE): WYŁ.';
+        }
+        const energyEl = document.getElementById('live-detected-energy');
+        if (energyEl) energyEl.innerText = 'WYŁĄCZONY';
+        return;
+    }
+
+    try {
+        const sel = document.getElementById('audio-input-select');
+        const selectedVal = sel ? sel.value : '';
+
+        if (selectedVal === '__SYSTEM_AUDIO__') {
+            const displayStream = await navigator.mediaDevices.getDisplayMedia({
+                video: true,
+                audio: {
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false
+                }
+            });
+            const audioTracks = displayStream.getAudioTracks();
+            if (!audioTracks || audioTracks.length === 0) {
+                displayStream.getTracks().forEach(t => t.stop());
+                alert('Nie zaznaczyłeś opcji "Udostępnij dźwięk systemu" w okienku przeglądarki! Spróbuj ponownie i zaznacz suwak dźwięku na dole.');
+                return;
+            }
+            // Nie wywołujemy .stop() na wideo, bo Chrome potrafi wtedy odciąć audio z karty!
+            autoAudioStream = displayStream;
+        } else {
+            const deviceId = selectedVal ? { exact: selectedVal } : undefined;
+            autoAudioStream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    deviceId: deviceId,
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false
+                }
+            });
+            await refreshAudioDevicesList();
+            if (sel) sel.value = selectedVal;
+        }
+
+        autoAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (autoAudioCtx.state === 'suspended') {
+            await autoAudioCtx.resume();
+        }
+        const source = autoAudioCtx.createMediaStreamSource(autoAudioStream);
+        const analyser = autoAudioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.15;
+        source.connect(analyser);
+
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        let beatTimestamps = [];
+        let lastBeatTime = 0;
+        let lastSentBpm = 128;
+        let currentAutoMode = '';
+        let lastModeSwitchTime = 0;
+        let rollingBassAvg = 60;
+        let lastHighEnergyTime = 0;
+        let songPeak = 100;
+
+        isAutoAudioActive = true;
+        if (btn) {
+            btn.style.background = '#16a34a';
+            btn.innerText = '🎙️ AUTO-AUDIO (BEHRINGER LIVE): AKTYWNY';
+        }
+
+        const analyzeLoop = () => {
+            if (!isAutoAudioActive) return;
+            analyser.getByteFrequencyData(freqData);
+
+            // 1. Mierzymy pełną energię utworu (sub-bas + środek + góra, biny 1..45),
+            // bo w refrenie dochodzą syntezatory i talerze nawet gdy bas jest skompresowany przez Windows!
+            let totalEnergy = 0;
+            for (let i = 1; i <= 45; i++) {
+                // Bas (1..5) liczymy podwójnie:
+                totalEnergy += (i <= 5) ? freqData[i] * 2.0 : freqData[i];
+            }
+            const rawLevel = totalEnergy / 50;
+
+            // Śledzimy sufit głośności bieżącego utworu (opada powoli po ~15s):
+            if (rawLevel > songPeak) {
+                songPeak = rawLevel;
+            } else {
+                songPeak = Math.max(40, songPeak * 0.999);
+            }
+
+            // 2. EKSPANDER DYNAMIKI (potęga 4): rozciąga małą różnicę głośności (zwrotka vs refren) na cały pasek!
+            // Np. 80% głośności na zwrotce -> 40% paska (ZIELONY), 96% głośności w refrenie -> 85% paska (CZERWONY)!
+            const linearRatio = Math.min(1.05, rawLevel / Math.max(30, songPeak));
+            const expandedPct = Math.min(100, Math.max(0, Math.round(Math.pow(linearRatio, 4.2) * 100)));
+
+            const meter = document.getElementById('live-bass-meter');
+            if (meter) {
+                meter.style.width = expandedPct + '%';
+                meter.style.background = expandedPct >= 70 ? '#ef4444' : (expandedPct >= 45 ? '#ffd60a' : '#22c55e');
+            }
+
+            const now = performance.now();
+
+            // Detekcja uderzeń do licznika BPM (patrzy na wyraźne impulsy stopy i ataku 1..12):
+            let punchSum = 0;
+            for (let i = 1; i <= 12; i++) punchSum += freqData[i];
+            const punchLevel = punchSum / 12;
+
+            const alpha = punchLevel > rollingBassAvg ? 0.22 : 0.16;
+            rollingBassAvg = rollingBassAvg * (1 - alpha) + punchLevel * alpha;
+
+            if (lastBeatTime > 0 && (now - lastBeatTime) > 1500 && beatTimestamps.length > 0) {
+                beatTimestamps = [];
+                const bpmLabel = document.getElementById('live-detected-bpm');
+                if (bpmLabel) bpmLabel.innerText = '--- BPM';
+            }
+
+            const isBeat = (punchLevel > rollingBassAvg + 8 && expandedPct >= 45) && (now - lastBeatTime) > 330;
+
+            if (isBeat) {
+                if (lastBeatTime > 0) {
+                    const interval = now - lastBeatTime;
+                    if (interval >= 330 && interval <= 1200) {
+                        beatTimestamps.push(interval);
+                        if (beatTimestamps.length > 5) beatTimestamps.shift();
+
+                        if (beatTimestamps.length >= 3) {
+                            const sorted = [...beatTimestamps].sort((a, b) => a - b);
+                            const medianMs = sorted[Math.floor(sorted.length / 2)];
+                            let calcBpm = Math.round(60000 / medianMs);
+                            while (calcBpm < 85) calcBpm *= 2;
+                            while (calcBpm > 180) calcBpm = Math.round(calcBpm / 2);
+
+                            const bpmLabel = document.getElementById('live-detected-bpm');
+                            if (bpmLabel) bpmLabel.innerText = calcBpm + ' BPM';
+
+                            if (Math.abs(calcBpm - lastSentBpm) >= 4 && (now - lastModeSwitchTime) > 1400) {
+                                lastSentBpm = calcBpm;
+                                const slider = document.getElementById('ls-bpm-slider') || document.querySelector('input[type="range"][id*="bpm"]');
+                                if (slider) slider.value = calcBpm;
+                                if (currentAutoMode && typeof triggerLightShow === 'function') {
+                                    triggerLightShow(currentAutoMode);
+                                    lastModeSwitchTime = now;
+                                }
+                            }
+                        }
+                    }
+                }
+                lastBeatTime = now;
+            }
+
+            // Automatyczne przełączanie bez dotykania suwaka:
+            // Pasek >= 70% -> DROP (Puls Basu), 45..69% -> Rytmiczny bit, < 45% -> Zwrotka (Lasery)
+            if (expandedPct >= 70) {
+                lastHighEnergyTime = now;
+            }
+
+            let desiredMode = currentAutoMode || 'scanner';
+            let energyText = 'INTRO / ZWROTKA';
+
+            if (expandedPct >= 70 || (currentAutoMode === 'pulse' && (now - lastHighEnergyTime) < 1200)) {
+                desiredMode = 'pulse';
+                energyText = '🔥 MOCNY DROP (PULS DJ)';
+            } else if (expandedPct >= 45) {
+                desiredMode = 'colors';
+                energyText = '⚡ RYTMICZNY BIT';
+            } else {
+                desiredMode = 'scanner';
+                energyText = 'INTRO / ZWROTKA';
+            }
+
+            const canSwitch = (desiredMode === 'pulse' && currentAutoMode !== 'pulse') || ((now - lastModeSwitchTime) > 1200);
+            if (desiredMode !== currentAutoMode && canSwitch && typeof triggerLightShow === 'function') {
+                currentAutoMode = desiredMode;
+                lastModeSwitchTime = now;
+                const energyEl = document.getElementById('live-detected-energy');
+                if (energyEl) energyEl.innerText = energyText;
+                triggerLightShow(desiredMode);
+            }
+
+            autoAudioRaf = requestAnimationFrame(analyzeLoop);
+        };
+
+        analyzeLoop();
+    } catch (err) {
+        alert('Nie udało się uruchomić nasłuchu audio: ' + err.message);
+    }
+}
 </script>
 </body>
 </html>

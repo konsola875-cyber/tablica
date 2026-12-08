@@ -672,43 +672,76 @@ document.head.appendChild(mqttLib);
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 150vmax;
-    height: 150vmax;
-    margin-left: -75vmax;
-    margin-top: -75vmax;
+    width: 155vmax;
+    height: 155vmax;
+    margin-left: -77.5vmax;
+    margin-top: -77.5vmax;
     mix-blend-mode: screen;
-    filter: blur(2px); /* ostre krawędzie wiązek bez mgły! */
+    will-change: transform, opacity;
+    transition: opacity 0.12s ease;
 }
 .ls-cone-1 {
     background: conic-gradient(from 0deg,
-        transparent 0deg, #ffd60a 5deg, transparent 11deg,
-        transparent 60deg, #ff0054 65deg, transparent 71deg,
-        transparent 120deg, #00f5d4 125deg, transparent 131deg,
-        transparent 180deg, #0077b6 185deg, transparent 191deg,
-        transparent 240deg, #ffbe0b 245deg, transparent 251deg,
-        transparent 300deg, #b5179e 305deg, transparent 311deg);
+        transparent 0deg, #ffd60a 12deg, transparent 22deg,
+        transparent 72deg, #ff0054 84deg, transparent 94deg,
+        transparent 144deg, #00f5d4 156deg, transparent 166deg,
+        transparent 216deg, #0077b6 228deg, transparent 238deg,
+        transparent 288deg, #ffffff 298deg, transparent 308deg);
     animation: lsOrbitCW var(--ls-dur, 4s) linear infinite;
 }
 .ls-cone-2 {
-    background: conic-gradient(from 25deg,
-        transparent 0deg, #ffffff 4deg, transparent 9deg,
-        transparent 90deg, #3a86ff 95deg, transparent 101deg,
-        transparent 180deg, #ffe600 185deg, transparent 191deg,
-        transparent 270deg, #ff006e 275deg, transparent 281deg);
-    animation: lsOrbitCCW calc(var(--ls-dur, 4s) * 1.25) linear infinite;
+    background: conic-gradient(from 36deg,
+        transparent 0deg, #ffffff 10deg, transparent 20deg,
+        transparent 90deg, #ffe600 104deg, transparent 114deg,
+        transparent 180deg, #ff006e 194deg, transparent 204deg,
+        transparent 270deg, #3a86ff 284deg, transparent 294deg);
+    animation: lsOrbitCCW calc(var(--ls-dur, 4s) * 1.2) linear infinite;
 }
 .ls-cone-3 {
-    background: conic-gradient(from 12deg,
-        transparent 0deg, #00e676 4deg, transparent 9deg,
-        transparent 120deg, #ffd60a 124deg, transparent 130deg,
-        transparent 240deg, #00bbf9 244deg, transparent 250deg);
-    animation: lsOrbitCW calc(var(--ls-dur, 4s) * 0.8) linear infinite;
+    background: conic-gradient(from 18deg,
+        transparent 0deg, #00e676 9deg, transparent 18deg,
+        transparent 120deg, #ffd60a 130deg, transparent 140deg,
+        transparent 240deg, #00bbf9 250deg, transparent 260deg);
+    animation: lsOrbitCW calc(var(--ls-dur, 4s) * 0.75) linear infinite;
 }
-.ls-cone-4 {
-    background: conic-gradient(from 40deg,
-        transparent 0deg, #ff4d6d 4deg, transparent 9deg,
-        transparent 180deg, #ffd60a 184deg, transparent 190deg);
-    animation: lsOrbitCCW calc(var(--ls-dur, 4s) * 1.6) linear infinite;
+.ls-cone-4 { display: none; }
+
+/* Punktowy strzał reflektora (sugestia sędziego): */
+.ls-spot-blast {
+    position: absolute;
+    width: 55vmax;
+    height: 55vmax;
+    margin-left: -27.5vmax;
+    margin-top: -27.5vmax;
+    border-radius: 50%;
+    mix-blend-mode: screen;
+    pointer-events: none;
+    will-change: transform, opacity;
+    animation: lsSpotFire 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes lsSpotFire {
+    0%   { transform: scale(0.1); opacity: 1; }
+    30%  { transform: scale(1.1); opacity: 1; }
+    100% { transform: scale(1.5); opacity: 0; }
+}
+
+/* Efekt Pawła: zbieganie wszystkich wiązek w 1 potężny promień strzelający w konkretną stronę! */
+.ls-mega-beam {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 165vmax;
+    height: 165vmax;
+    margin-left: -82.5vmax;
+    margin-top: -82.5vmax;
+    mix-blend-mode: screen;
+    pointer-events: none;
+    animation: lsMegaConvergence 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes lsMegaConvergence {
+    0%   { transform: rotate(var(--ang-start, 0deg)) scale(0.8); opacity: 0.4; }
+    35%  { transform: rotate(var(--ang-hit, 45deg)) scale(1.15); opacity: 1; }
+    100% { transform: rotate(var(--ang-end, 70deg)) scale(1.25); opacity: 0; }
 }
 
 @keyframes lsOrbitCW {
@@ -759,7 +792,7 @@ document.head.appendChild(mqttLib);
         }, 1250);
     }
 
-        function startLocalLightShow(mode, bpm){
+    function startLocalLightShow(mode, bpm){
         stopLocalLightShow(true); // natychmiastowy reset przed startem nowego trybu
         const layer = document.getElementById('telebim-lightshow-layer');
         const wrap = document.getElementById('lightshow-beams-wrap');
@@ -788,6 +821,23 @@ document.head.appendChild(mqttLib);
             wrap.style.display = 'block';
         }
 
+                if(mode === 'automix'){
+            clearInterval(window._autoMixInterval);
+            // Tylko sprawdzone, najczystsze tryby świateł i laserów:
+            const sequence = ['pulse', 'scanner', 'colors', 'pulse', 'strobe', 'scanner'];
+            let seqIdx = 0;
+            startLocalLightShow(sequence[0], bpm);
+            window._autoMixInterval = setInterval(() => {
+                const l = document.getElementById('telebim-lightshow-layer');
+                if(!l || l.style.display === 'none' || l.style.opacity === '0'){
+                    clearInterval(window._autoMixInterval);
+                    return;
+                }
+                seqIdx = (seqIdx + 1) % sequence.length;
+                startLocalLightShow(sequence[seqIdx], bpm);
+            }, Math.max(3500, beatMs * 8));
+            return;
+        }
         if(mode === 'strobe'){
             const palette = ['#ffffff', '#000000', '#ff002b', '#000000'];
             lsTimer = setInterval(() => {
@@ -807,22 +857,26 @@ document.head.appendChild(mqttLib);
         else if(mode === 'scanner'){
             layer.style.backgroundColor = '#000000';
         }
-        else if(mode === 'pulse'){
-            // Puls basu DJ-a + obracające się kolorowe promienie!
-            const colors = ['#ff0054', '#00f5d4', '#ffbe0b', '#3a86ff'];
-            lsTimer = setInterval(() => {
+            else if(mode === 'pulse'){
+            // MOCNY PULS BASU (DJ):
+            const colors = ['#ff0054', '#00f5d4', '#ffd60a', '#ffffff', '#0077b6', '#ff006e'];
+            const fireBeat = () => {
                 const c = colors[lsStep % colors.length];
+                lsStep++;
                 layer.style.transition = 'none';
                 layer.style.backgroundColor = c;
-                requestAnimationFrame(() => {
-                    requestAnimationFrame(() => {
-                        layer.style.transition = `background-color ${beatMs * 0.85}ms ease-out`;
-                        layer.style.backgroundColor = '#050505';
-                    });
-                });
-                lsStep++;
-            }, beatMs);
+
+                setTimeout(() => {
+                    if(lsTimer){
+                        layer.style.transition = `background-color ${Math.max(110, Math.round(beatMs * 0.72))}ms ease-out`;
+                        layer.style.backgroundColor = '#020204';
+                    }
+                }, 55);
+            };
+            fireBeat();
+            lsTimer = setInterval(fireBeat, beatMs);
         }
+        
             else if(mode === 'clap_party'){
             // Tryb imprezowy na przerwę: lasery + błyski barw PZS 4 + wielki pulsujący napis dopingu
             const palette = ['#00509d', '#ffd60a', '#050505', '#ff0054'];
