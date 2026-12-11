@@ -362,6 +362,8 @@ body.theme-tytani .hide-on-tytani,
 body.theme-tytani #speaker-card{
     display:none !important;
 }
+
+#song-card:not(.active){transition:none!important}
 </style>
 </head>
 <body>
@@ -452,7 +454,7 @@ body.theme-tytani #speaker-card{
     </div>
 </div>
 <div id="blackout-overlay">
-    <img id="blackout-logo" src="logo_szkola.png" alt="">
+    <img id="blackout-logo" src="logo_pzs4.png" alt="">
 </div>
 <div id="pilot-panel">
     <div style="text-align:center">
@@ -822,7 +824,7 @@ PZS REDA - PZS 4 WEJHEROWO | 3:0"></textarea>
 </div>
         </div>
         <button class="btn btn-gold" onclick="triggerTelebimMsgManual()">📢 POKAŻ KOMUNIKAT</button>
-        <button class="btn btn-red" onclick="hideTelebimMsgNow()">✖ UKRYJ KOMUNIKAT</button>
+        <button class="btn btn-red" onclick="hideTelebimMsg()">✖ UKRYJ KOMUNIKAT</button>
     </div>
         <div class="p-box" style="border-color:#00a859">
         <h3>⏱️ ZEGAR ODLICZAJĄCY (START / PRZERWA)</h3>
@@ -936,10 +938,7 @@ let countdownInterval = null;
 let customBadgeText = "";
 
 function pub(subtopic, payload, retainFlag=false){
-    if(subtopic === 'pdf' && payload && payload.action !== 'pauseAd' && payload.action !== 'stopAdPermanent'){
-        const tb = document.getElementById('tournament-board');
-        if(tb && tb.classList.contains('active')) hideTournamentBoard();
-    }
+    if(subtopic==='pdf' && currentTheme!=='tytani' && ['showAdVideo','resumeAd','adPlay','adPause','adLoop','adMute','startLineup','stopLineup'].includes(payload.action)) return;
     if(client && client.connected){
         payload.sender = MY_SENDER_ID;
         client.publish(TOPIC_PREFIX + subtopic, JSON.stringify(payload), { qos: 1, retain: retainFlag });
@@ -1035,18 +1034,15 @@ function switchTheme(theme){
     applyThemeLocal(theme);
     pub("theme", { theme: theme }, true);
     pub("telebim", { action: 'setTheme', theme: theme });
-    hideSlidesOnScreen();
-
+    pub('pdf',{action:'hideSlideSilent'});
+    pub('lightshow',{action:'stop'},true);
+    pub('msg',{action:'hide'}); pub('telebim',{action:'hide'}); pub('tournament',{action:'hide'},true);
+    isTournamentBoardOpen=false; currentSlideIdx=-1; updateSlideSelectionUI();
     if (theme !== 'tytani') {
         if (typeof stopTytaniAdsLoop === 'function') stopTytaniAdsLoop();
         pub("tytani_ads", { action: 'stop' });
 
-        if (typeof slidesArray !== 'undefined' && slidesArray.length > 0) {
-            pub("slides_meta", { count: slidesArray.length, activeIdx: -1 }, true);
-            slidesArray.forEach((imgData, i) => {
-                setTimeout(() => pub("slide_item/" + i, { idx: i, img: imgData }, true), i * 100);
-            });
-        }
+
     }
 }
 
@@ -1088,7 +1084,7 @@ function displayCard(title,artist,cls,pin,badge){
     clearTimeout(hideTimeout);
        if(!pin) hideTimeout=setTimeout(()=>{
         card.classList.remove('active');
-        if(currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
+        if(isPilotMode && currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
     },10000);
 }
 
@@ -1220,21 +1216,10 @@ function updateSlideSelectionUI(){
 }
 
 function selectSlide(idx){
-    if(idx<0 || idx>=slidesArray.length) return;
-    if(isTournamentBoardOpen) hideTournamentBoard(true);
-    isTournamentBoardOpen = false;
-    toggleClapScreen(false);
-    if (typeof stopTytaniAdsLoop === 'function') stopTytaniAdsLoop();
-    pub("tytani_ads", { action: 'stop' });
-
-    currentSlideIdx = idx;
-    updateSlideSelectionUI();
-
-    // Nadpisujemy stary retained slajd Tytanów na serwerze MQTT aktualnym slajdem szkolnym/sportowym:
-    pub("slides_meta", { count: slidesArray.length, activeIdx: idx }, true);
-    pub("slide_item/" + idx, { idx: idx, img: slidesArray[idx] }, true);
-    pub("pdf", { action: 'showSlideIdx', idx: idx, img: slidesArray[idx] });
-    pub("activeslide", { activeIdx: idx }, true);
+    if(idx<0 || idx>=slidesArray.length || !slidesArray[idx]) return;
+    currentSlideIdx=idx; updateSlideSelectionUI();
+    pub('pdf',{action:'showSlideIdx',idx});
+    pub('activeslide',{activeIdx:idx},true);
 }
 
 function stepSlide(dir){
@@ -1246,10 +1231,9 @@ function stepSlide(dir){
 }
 
 function hideSlidesOnScreen(){
-    currentSlideIdx=-1;
-    updateSlideSelectionUI();
-    pub("pdf", { action: 'hideSlide' });
-    pub("activeslide", { activeIdx: -1 }, true);
+    if(currentTheme==='sport' || currentTheme==='tytani'){ returnToAnchorScene(); return; }
+    currentSlideIdx=-1; updateSlideSelectionUI();
+    pub('pdf',{action:'hideSlideSilent'}); pub('activeslide',{activeIdx:-1},true);
 }
 
 function setAsMainSlide(){
@@ -1298,16 +1282,7 @@ function ytCommand(cmd){
 }
 
 function sendSpeaker(name, role) {
-    runWithStinger(() => {
-        if (isTournamentBoardOpen) hideTournamentBoard(true);
-        toggleClapScreen(false);
-        pub("pdf", { action: 'hideSlideSilent' });
-        pub("msg", { action: 'hide' });
-        currentSlideIdx = -1;
-        updateSlideSelectionUI();
-        pub("activeslide", { activeIdx: -1 }, true);
-        pub("belki", { action: 'showSpeaker', name: name, role: role });
-    });
+    pub("belki", { action: 'showSpeaker', name, role });
 }
 
 function triggerSpeakerManual(){
@@ -1318,7 +1293,7 @@ function triggerSpeakerManual(){
 }
 
 function hideSpeakerNow() {
-    returnToAnchorScene(); // zawsze wraca ze stingerem do Kolejności meczów!
+    pub("belki", { action: 'hideSpeaker' });
 }
 
 function buildSpeakersList(){
@@ -1359,12 +1334,16 @@ function renderSpeakersButtons(raw){
 
 
 function sendSong(title,artist,cls,pin,badge){
-    hideSlidesOnScreen();
+    runWithStinger(()=>{
+    pub('pdf',{action:'hideSlideSilent'});
+    pub('msg',{action:'hide'});
+    pub('belki',{action:'hideSpeaker'});
     if(currentTheme === 'tytani') pub("pdf", { action: 'pauseAd' });
     const finalBadge = (badge && badge.trim() !== '') ? badge.trim() : customBadgeText;
     const payload = {action:'show', title:title, artist:artist, cls:cls, pin:pin, badge:finalBadge};
     pub("telebim", payload);
     pub("belki", payload);
+    });
 }
 
 function triggerManual(pin){
@@ -1383,11 +1362,7 @@ function unpinAndFade(){
     pub("telebim", { action: 'unpin' });
 }
 
-function hideCardNow(){
-    pub("telebim", { action: 'hide' });
-    pub("belki", { action: 'hide' });
-    if(currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
-}
+function hideCardNow(){ returnToAnchorScene(); }
 
 function buildPlaylist(){
     const raw=document.getElementById('playlist-raw').value.trim();
@@ -1494,7 +1469,7 @@ function runLocalCountdown(endTime, label){
             dig.style.fontSize = "135px";
                         setTimeout(() => {
                 stopLocalCountdown();
-                if(currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
+                if(isPilotMode && currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
             }, 3000);
             return;
         }
@@ -1567,9 +1542,11 @@ function sendCheerItem(t, a, cls, pin){
 }
 
 function startMqttEngine(){
+    if (window._pilotMqttStarted) return;
+    window._pilotMqttStarted = true;
     const b = document.getElementById('conn-badge');
     if (typeof mqtt === 'undefined') {
-        if (b) { b.style.background = '#d62828'; b.innerText = '❌ BŁĄD: BRAK PLIKU mqtt.min.js'; }
+    if (b) { b.style.background = '#d62828'; b.innerText = '❌ BŁĄD: BRAK PLIKU mqtt.min.js'; }
         return;
     }
 
@@ -1589,9 +1566,7 @@ function startMqttEngine(){
         client.subscribe(TOPIC_PREFIX + "timer");
         client.subscribe(TOPIC_PREFIX + "custombadge");
         client.subscribe(TOPIC_PREFIX + "tournament");
-        client.subscribe(TOPIC_PREFIX + "tournament");
         client.subscribe(TOPIC_PREFIX + "stingerPeak");
-        client.subscribe(TOPIC_PREFIX + "clap");
         client.subscribe(TOPIC_PREFIX + "kisscam");
         client.subscribe(TOPIC_PREFIX + "blackout");
         client.subscribe(TOPIC_PREFIX + "chyron");
@@ -1625,7 +1600,7 @@ function startMqttEngine(){
             if (topic === TOPIC_PREFIX + "theme") applyThemeLocal(d.theme);
             if (topic === TOPIC_PREFIX + "mainslide") { savedMainSlide = d.img || ""; applyMainSlideLocal(savedMainSlide); }
             if (topic === TOPIC_PREFIX + "tournament") applyTournamentBoard(d);
-            if (topic === TOPIC_PREFIX + "stingerPeak" && window._pendingBoardSwap) {
+            if (topic === TOPIC_PREFIX + "stingerPeak" && window._pendingBoardSwap && d.token === window._stingerToken) {
             clearTimeout(window._pendingBoardFallback);
             const fn = window._pendingBoardSwap;
             window._pendingBoardSwap = null;
@@ -1709,7 +1684,7 @@ function startMqttEngine(){
                     clearTimeout(hideTimeout);
                     hideTimeout = setTimeout(() => {
                         document.getElementById('song-card').classList.remove('active');
-                        if(currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
+                        if(isPilotMode && currentTheme === 'tytani') pub("pdf", { action: 'resumeAd' });
                     }, 10000);
                 }
                 if (d.action === 'hide') {
@@ -1972,43 +1947,27 @@ let mainAnchorBoardMode = 'matches'; // Domyślny punkt zaczepienia w trybie Spo
 let isStingerTransitionBusy = false;
 
 function runWithStinger(swapActionFn) {
-    if (isStingerTransitionBusy) return; // blokada podwójnego kliknięcia podczas trwania 3s stingera
-    isStingerTransitionBusy = true;
-
-    let swapped = false;
-    const doSwap = () => {
-        if (swapped) return;
-        swapped = true;
-        clearTimeout(fallbackTimer);
-        window._pendingBoardSwap = null;
-        if (typeof swapActionFn === 'function') swapActionFn();
-    };
-
-    // Oczekiwanie na sygnał z 1500 ms stingera (zabezpieczenie awaryjne na 1600 ms):
-    window._pendingBoardSwap = doSwap;
-    const fallbackTimer = setTimeout(doSwap, 1600);
-
-    // Odblokowanie pilota po pełnych 3000 ms stingera:
-    setTimeout(() => { isStingerTransitionBusy = false; }, 3050);
-
-    // Wyzwolenie samego 3-sekundowego stingera na ekranie (stary obraz NIE znika przed 1500 ms!):
-    pub("pdf", { action: 'playStinger' });
+    if(isStingerTransitionBusy || !client?.connected) return;
+    isStingerTransitionBusy=true;
+    const token=MY_SENDER_ID+'-'+Date.now(); window._stingerToken=token;
+    window._pendingBoardSwap=()=>{window._pendingBoardSwap=null; clearTimeout(window._pendingBoardFallback); try{swapActionFn();}finally{setTimeout(()=>{isStingerTransitionBusy=false;},1800);}};
+    window._pendingBoardFallback=setTimeout(()=>{window._pendingBoardSwap=null;isStingerTransitionBusy=false;console.warn('Brak potwierdzenia stingera – scena bez zmian');},10000);
+    pub('pdf',{action:'playStinger',token});
 }
 
-// Powrót zawsze do głównego punktu zaczepienia (Kolejność meczów):
 function returnToAnchorScene() {
     runWithStinger(() => {
         pub("msg", { action: 'hide' });
         pub("belki", { action: 'hideSpeaker' });
         pub("timer", { action: 'stop' });
+        pub('telebim',{action:'hide'}); pub('belki',{action:'hide'});
         toggleClapScreen(false);
         pub("pdf", { action: 'hideSlideSilent' });
         currentSlideIdx = -1;
         updateSlideSelectionUI();
         pub("activeslide", { activeIdx: -1 }, true);
-        if (typeof publishTournamentBoardNow === 'function') {
-            publishTournamentBoardNow(mainAnchorBoardMode);
-        }
+        if(currentTheme==='sport') publishTournamentBoardNow(mainAnchorBoardMode);
+        else if(currentTheme==='tytani') pub('pdf',{action:'resumeAd'});
     });
 }
 
@@ -2048,7 +2007,7 @@ function publishTournamentBoardNow(mode) {
     if (typeof applyTournamentBoard === 'function') applyTournamentBoard(payload);
 }
 function publishTournamentBoard(mode) {
-    if (mode === 'matches' || mode === 'standings' || mode === 'bracket' || mode === 'places') {
+    if (['matches','standings','bracket','places','teams','finals'].includes(mode)) {
         mainAnchorBoardMode = mode;
     }
     runWithStinger(() => {
@@ -2135,6 +2094,7 @@ function applyTournamentBoard(d){
         return;
     }
     if(!board || !rowsEl) return;
+    if(currentTheme!=="sport" && d?.action==="show") return;
 
     if(!d || d.action === 'hide'){
         board.classList.remove('active');
@@ -2710,7 +2670,7 @@ function applyBlackoutState(state){
     const btn = document.getElementById('btn-blackout-toggle');
 
     if(logo){
-        logo.src = (currentTheme === 'tytani') ? 'logo_tytani.png' : 'logo_szkola.png';
+        logo.src = (currentTheme === 'tytani') ? 'logo_tytani.png' : 'logo_pzs4.png';
     }
     if(ov && !isPilotMode){
         ov.classList.toggle('active', isBlackoutActive);
@@ -2862,6 +2822,7 @@ function updateTytaniPilotVisibility(){
     const isTytani = document.body.classList.contains('theme-tytani');
     document.querySelectorAll('#pilot-panel .p-box, #pilot-autopilot-box').forEach(box => {
         const txt = (box.innerText || '').toLowerCase();
+        if(box.querySelector('#light-speed')) {box.style.display='';return;}
         if(
             box.id === 'pilot-autopilot-box' ||
             txt.includes('dyrekcj') ||
@@ -2942,11 +2903,7 @@ let activeLightMode = null;
 function triggerLightShow(mode){
     activeLightMode = mode;
     const bpm = parseInt(document.getElementById('light-speed')?.value || '128', 10);
-    if(isTournamentBoardOpen) hideTournamentBoard(true);
     toggleClapScreen(false);
-    pub("pdf", { action: 'hideSlideSilent' });
-    pub("msg", { action: 'hide' });
-    pub("belki", { action: 'hideSpeaker' });
     pub("lightshow", { action: 'start', mode: mode, bpm: bpm }, true);
 }
 
@@ -2959,22 +2916,8 @@ function updateLightSpeed(val){
 }
 
 function stopLightShow(){
-    activeLightMode = null;
-    if(typeof pub === 'function'){
-        const matchesPayload = {
-            action: 'show',
-            mode: 'matches',
-            sub: document.getElementById('tb-group-name')?.value || '',
-            color: document.getElementById('tb-text-color')?.value || '#ffe600',
-            raw: document.getElementById('tb-matches-raw')?.value || '',
-            ts: Date.now()
-        };
-        pub("tournament", matchesPayload, true);
-        if(typeof applyTournamentBoard === 'function'){
-            applyTournamentBoard(matchesPayload);
-        }
-        pub("lightshow", { action: 'stop' }, true);
-    }
+    activeLightMode=null;
+    pub('lightshow',{action:'stop'},true);
 }
 let holidayAdsEnabled = localStorage.getItem('pzs4_holiday_ads') === '1';
 

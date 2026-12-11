@@ -373,12 +373,12 @@ if (topic === TOPIC_PREFIX + "timer") {
         stopCamCountdown();
     }
 }
-            if (d.action === 'show') showCamSong(d.title, d.artist, d.cls, d.badge);
-            if (d.action === 'hide') { clearTimeout(songTimer1); document.getElementById('cam-song-card').classList.remove('fullscreen','corner'); }
-            if (d.action === 'showSpeaker') showCamSpeaker(d.name, d.role);
-            if (d.action === 'hideSpeaker') hideCamSpeaker();
-            if (d.action === 'showCamSlide') showCamSlide(d.img);
-            if (d.action === 'hideCamSlide') hideCamSlide();
+            if (topic === TOPIC_PREFIX + 'belki' && d.action === 'show') showCamSong(d.title, d.artist, d.cls, d.badge);
+            if (topic === TOPIC_PREFIX + 'belki' && d.action === 'hide') { clearTimeout(songTimer1); document.getElementById('cam-song-card').classList.remove('fullscreen','corner'); }
+            if (topic === TOPIC_PREFIX + 'belki' && d.action === 'showSpeaker') showCamSpeaker(d.name, d.role);
+            if (topic === TOPIC_PREFIX + 'belki' && d.action === 'hideSpeaker') hideCamSpeaker();
+            if (topic === TOPIC_PREFIX + 'belki' && d.action === 'showCamSlide') showCamSlide(d.img);
+            if (topic === TOPIC_PREFIX + 'belki' && d.action === 'hideCamSlide') hideCamSlide();
             if (topic === TOPIC_PREFIX + "custombadge") {
     customBadgeText = d.text || "";
     document.getElementById('cam-badge-txt').innerText = getDefaultBadge();
