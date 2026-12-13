@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>PZS 4 AV - Prezentacja i YouTube Telebim</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:transparent;overflow:hidden;width:100vw;height:100vh}
+#slide-screen{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity 0.55s ease-in-out;z-index:10}
+#slide-screen.visible{opacity:1}
+.slide-layer{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity 0.45s ease-in-out}
+#web-frame{width:100vw;height:100vh;border:none;display:none;background:#000;transform:scale(1.14);transition:opacity 0.35s ease;pointer-events:none}
+#stinger-vid{position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:50;pointer-events:none;opacity:0}
+#ad-vid,#ad-vid-b{position:absolute;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;display:none;z-index:5;transition:transform 0.55s cubic-bezier(0.22,1,0.36,1)}
+#pdf-blackout{position:fixed;inset:0;z-index:1000000;background:#000;opacity:0;pointer-events:none;transition:opacity 0.25s ease}
+#pdf-blackout.active{opacity:1}
+</style>
+</head>
+<body>
+<div id="slide-screen">
+    <img id="slide-img-a" class="slide-layer" src="" alt="">
+    <img id="slide-img-b" class="slide-layer" src="" alt="">
+    <iframe id="web-frame" src="" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+    <video id="ad-vid" src="" loop playsinline></video>
+    <video id="ad-vid-b" src="" playsinline></video>
+</div>
+<video id="stinger-vid" src="stinger_samochodowka_pzs4.webm.webm" preload="auto" muted playsinline></video>
+<canvas id="tytani-stinger-canvas" width="1920" height="1080" style="position:fixed;inset:0;width:100vw;height:100vh;z-index:60;pointer-events:none;display:none"></canvas>
+</div>
+</div>
+
+<div id="pdf-blackout"></div>
+<script>
+const TOPIC_PREFIX = "pzs4-wejherowo-av-2026/";
+let cachedSlides = new Array();
+let activeLayer = 'a';
+let adActiveMemory = false;
+let savedAdUrl = "";
+let savedAdLoop = true;
+let savedAdMuted = false;
+let savedAdTime = 0;
+let pdfCurrentTheme = "xmas";
+let client;
+let stingerBusy = false;
+let lineupPipMeta = [];
+
+const stingerEl = document.getElementById('stinger-vid');
+stingerEl.onerror = () => {
+    if (!stingerEl.src.endsWith('.webm.webm')) {
+        stingerEl.src = 'stinger_samochodowka_pzs4.webm.webm';
+        stingerEl.load();
+    }
+};
+
+function showSlide(dataUrl){
+    clearVideoLayer();
+    const scr=document.getElementById('slide-screen');
+    const imgA=document.getElementById('slide-img-a');
+    const imgB=document.getElementById('slide-img-b');
+    const frm=document.getElementById('web-frame');
+    if(!dataUrl) return;
+
+    frm.style.display='none';
+    frm.src='about:blank';
+
+    const nextImg = (activeLayer === 'a') ? imgB : imgA;
+    const prevImg = (activeLayer === 'a') ? imgA : imgB;
+    activeLayer = (activeLayer === 'a') ? 'b' : 'a';
+
+    nextImg.onload = () => {
+        nextImg.style.zIndex = 2;
+        prevImg.style.zIndex = 1;
+        nextImg.style.opacity = 1;
+        scr.style.transition = 'opacity 0.55s ease-in-out';
+        scr.classList.add('visible');
+        setTimeout(() => { prevImg.style.opacity = 0; }, 460);
+    };
+    nextImg.src = dataUrl;
+}
+
+function extractYoutubeId(url){
+    try {
+        const u = new URL(url);
+        const h = u.hostname.toLowerCase();
+        let id = null;
+        if(h === 'youtu.be') id = u.pathname.split('/')[1];
+        else if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com'].includes(h)) {
+            id = u.searchParams.get('v') || (/^\/(embed|shorts|live|v)\//.test(u.pathname) ? u.pathname.split('/')[2] : null);
+        }
+        return /^[a-zA-Z0-9_-]{11}$/.test(id || '') ? id : null;
+    } catch { return null; }
+}
+
+function showWebUrl(rawUrl){
+    clearVideoLayer();
+    const scr=document.getElementById('slide-screen');
+    const imgA=document.getElementById('slide-img-a');
+    const imgB=document.getElementById('slide-img-b');
+    const frm=document.getElementById('web-frame');
+    if(!rawUrl) return;
+
+    const cleanUrl = rawUrl.trim();
+    const ytId = extractYoutubeId(cleanUrl);
+
+    if(ytId){
+        const ytBase = ["https", "://", "www", ".", "youtube", ".", "com", "/embed/", ytId].join("");
+        const embedUrl = new URL(ytBase);
+        embedUrl.searchParams.set("autoplay", "1");
+        embedUrl.searchParams.set("mute", "1");
+        embedUrl.searchParams.set("enablejsapi", "1");
+        embedUrl.searchParams.set("rel", "0");
+        embedUrl.searchParams.set("playsinline", "1");
+        if(location.protocol === 'https:' || location.protocol === 'http:') embedUrl.searchParams.set('origin', location.origin);
+
+        imgA.style.opacity = 0;
+        imgB.style.opacity = 0;
+        frm.style.display = 'block';
+        frm.style.opacity = 1;
+        frm.src = embedUrl.toString();
+        scr.style.transition = 'opacity 0.55s ease-in-out';
+        scr.classList.add('visible');
+
+        setTimeout(() => {
+            ytControl('unMute', new Array());
+            ytControl('setVolume', new Array(100));
+            ytControl('playVideo', new Array());
+        }, 1200);
+        return;
+    }
+
+    const testImg = new Image();
+    testImg.onload = () => showSlide(cleanUrl);
+    testImg.onerror = () => {
+        imgA.style.opacity = 0;
+        imgB.style.opacity = 0;
+        frm.style.display = 'block';
+        frm.style.opacity = 1;
+        frm.src = cleanUrl;
+        scr.style.transition = 'opacity 0.55s ease-in-out';
+        scr.classList.add('visible');
+    };
+    testImg.src = cleanUrl;
+}
+
+function ytControl(cmd, args=new Array()){
+    const frm=document.getElementById('web-frame');
+    if(!frm || !frm.contentWindow) return;
+    if(cmd === 'pauseVideo'){
+        frm.style.opacity = 0;
+        setTimeout(()=>frm.contentWindow.postMessage(JSON.stringify({event:"command",func:cmd,args:args}),"*"), 300);
+    } else {
+        frm.contentWindow.postMessage(JSON.stringify({event:"command",func:cmd,args:args}),"*");
+        if(cmd === 'playVideo') setTimeout(()=>{ frm.style.opacity = 1; }, 250);
+    }
+}
+
+const tytaniLogoImg = new Image();
+tytaniLogoImg.src = "logo_tytani.png";
+const tsSparks = Array.from({length: 65}, () => ({
+    angle: Math.random() * Math.PI * 2,
+    speed: 250 + Math.random() * 850,
+    size: 3 + Math.random() * 6,
+    gold: Math.random() > 0.35
+}));
+
+function tsEaseInOutCubic(t){ return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2; }
+function tsEaseOutBack(t){ const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
+
+function drawTytaniStingerFrame(ctx, progress){
+    ctx.clearRect(0, 0, 1920, 1080);
+
+    let curtainP = 0;
+    if (progress < 0.32) curtainP = tsEaseInOutCubic(progress / 0.32);
+    else if (progress <= 0.68) curtainP = 1;
+    else curtainP = 1 - tsEaseInOutCubic((progress - 0.68) / 0.32);
+
+    if (curtainP > 0) {
+        const halfW = 960 * curtainP;
+        const gradL = ctx.createLinearGradient(0, 0, halfW, 1080);
+        gradL.addColorStop(0, '#09090b');
+        gradL.addColorStop(0.65, '#4a0000');
+        gradL.addColorStop(1, '#9b0000');
+        ctx.fillStyle = gradL;
+        ctx.fillRect(0, 0, halfW + 2, 1080);
+
+        const gradR = ctx.createLinearGradient(1920, 0, 1920 - halfW, 1080);
+        gradR.addColorStop(0, '#09090b');
+        gradR.addColorStop(0.65, '#4a0000');
+        gradR.addColorStop(1, '#9b0000');
+        ctx.fillStyle = gradR;
+        ctx.fillRect(1920 - halfW - 2, 0, halfW + 2, 1080);
+
+        ctx.fillStyle = '#ffcc00';
+        ctx.shadowColor = '#ffcc00';
+        ctx.shadowBlur = 25;
+        ctx.fillRect(halfW - 10, 0, 10, 1080);
+        ctx.fillRect(1920 - halfW, 0, 10, 1080);
+        ctx.shadowBlur = 0;
+    }
+
+    if (progress >= 0.28 && progress <= 0.65) {
+        const flashT = (progress - 0.28) / 0.37;
+        const radius = 60 + Math.sin(flashT * Math.PI) * 680;
+        const alpha = Math.sin(flashT * Math.PI) * 0.9;
+        const rad = ctx.createRadialGradient(960, 540, 10, 960, 540, radius);
+        rad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+        rad.addColorStop(0.35, `rgba(255, 204, 0, ${alpha * 0.85})`);
+        rad.addColorStop(0.7, `rgba(217, 4, 41, ${alpha * 0.5})`);
+        rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = rad;
+        ctx.beginPath();
+        ctx.arc(960, 540, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        tsSparks.forEach(s => {
+            const dist = flashT * s.speed;
+            const sx = 960 + Math.cos(s.angle) * dist;
+            const sy = 540 + Math.sin(s.angle) * dist;
+            ctx.fillStyle = s.gold ? `rgba(255,204,0,${alpha})` : `rgba(255,60,60,${alpha})`;
+            ctx.beginPath();
+            ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+        if (progress >= 0.30 && progress <= 0.73) {
+        let logoAlpha = 1, scale = 1;
+        if (progress < 0.42) {
+            const t = (progress - 0.30) / 0.12;
+            scale = 0.2 + 0.8 * tsEaseOutBack(t);
+            logoAlpha = Math.min(1, t * 2);
+        } else if (progress > 0.63) {
+            const t = (progress - 0.63) / 0.10;
+            logoAlpha = 1 - t;
+            scale = 1 - 0.25 * t;
+        }
+
+        ctx.save();
+        ctx.translate(960, 540);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = Math.max(0, logoAlpha);
+
+        if (tytaniLogoImg.complete && tytaniLogoImg.naturalWidth > 0) {
+            const maxH = 560;
+            const ratio = tytaniLogoImg.naturalWidth / tytaniLogoImg.naturalHeight;
+            const h = maxH;
+            const w = maxH * ratio;
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+            ctx.shadowBlur = 35;
+            ctx.drawImage(tytaniLogoImg, -w / 2, -h / 2, w, h);
+        } else {
+            ctx.font = '900 155px Montserrat, Arial Black, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#ffcc00';
+            ctx.fillText('TYTANI WEJHEROWO', 0, 40);
+        }
+        ctx.restore();
+    }
+}
+
+function playTytaniCanvasStinger(onMidpoint){
+    const c = document.getElementById('tytani-stinger-canvas');
+    if(!c) return onMidpoint();
+    const ctx = c.getContext('2d');
+    c.style.display = 'block';
+    const duration = 2800;
+    const start = performance.now();
+    let swapped = false;
+
+    function step(now){
+        const p = (now - start) / duration;
+        if(p >= 0.5 && !swapped){
+            swapped = true;
+            onMidpoint();
+        }
+        if(p <= 1){
+            drawTytaniStingerFrame(ctx, p);
+            requestAnimationFrame(step);
+        } else {
+            ctx.clearRect(0, 0, 1920, 1080);
+            c.style.display = 'none';
+        }
+    }
+    requestAnimationFrame(step);
+}
+
+function triggerFullStinger(onPeakCallback, onEndCallback, token) {
+    if(stingerBusy) return;
+    stingerBusy=true;
+    const vid=document.getElementById('stinger-vid');
+    let peak=false, done=false, raf, watchdog;
+    const fire=()=>{ if(peak)return; peak=true; if(token && client?.connected) client.publish(TOPIC_PREFIX+'stingerPeak',JSON.stringify({token}),{qos:1}); onPeakCallback?.(); };
+    const end=()=>{ if(done)return; done=true; cancelAnimationFrame(raf); clearTimeout(watchdog); vid.onended=null; vid.onerror=null; vid.pause(); vid.style.opacity=0; stingerBusy=false; onEndCallback?.(); };
+    if(pdfCurrentTheme==='tytani') { playTytaniCanvasStinger(fire); setTimeout(end,2900); return; }
+    vid.pause(); vid.style.opacity=0; vid.currentTime=0; vid.style.transition='none';
+    const tick=()=>{ if(done)return; if(vid.currentTime>0.04)vid.style.opacity=1; if(vid.currentTime>=1.5)fire(); raf=requestAnimationFrame(tick); };
+    vid.onended=()=>{ if(!peak) fire(); end(); };
+    const fail=()=>{ if(done)return; const cover=document.getElementById('pdf-blackout'); cover.style.transition='none'; cover.style.opacity='1'; fire(); setTimeout(()=>{cover.style.opacity='';cover.style.transition='';end();},650); };
+    vid.onerror=fail; watchdog=setTimeout(fail,8000); vid.play().then(tick).catch(fail);
+}
+
+function hideSlideWithStinger() {
+    const scr = document.getElementById('slide-screen');
+    triggerFullStinger(() => {
+        if (scr) {
+            scr.style.transition = 'none';
+            scr.classList.remove('visible');
+        }
+    });
+}
+
+function clearVideoLayer(){
+    stopLineupSequence();
+    for(const id of ['ad-vid','ad-vid-b']){ const v=document.getElementById(id); v.onloadedmetadata=null; v.onended=null; v.oncanplay=null; v.ontimeupdate=null; v.pause(); v.style.display='none'; }
+}
+function showAdVideo(srcUrl, isLoop, isMuted, startTime){
+    if(pdfCurrentTheme !== 'tytani') return;
+    const scr = document.getElementById('slide-screen');
+    const imgA = document.getElementById('slide-img-a');
+    const imgB = document.getElementById('slide-img-b');
+    const frm = document.getElementById('web-frame');
+    const adVid = document.getElementById('ad-vid');
+    if(!srcUrl) return;
+
+    adActiveMemory = true;
+    savedAdUrl = srcUrl;
+    savedAdLoop = (isLoop !== false);
+    savedAdMuted = !!isMuted;
+
+    imgA.style.opacity = 0;
+    imgB.style.opacity = 0;
+    frm.style.display = 'none';
+    frm.src = 'about:blank';
+
+    adVid.loop = savedAdLoop;
+    adVid.muted = savedAdMuted;
+
+        const playFromSaved = () => {
+        adVid.play().then(() => {
+            if(typeof startTime === 'number' && startTime > 0){
+                adVid.currentTime = startTime;
+            }
+        }).catch(e => console.warn("Autoplay video:", e));
+    };
+
+    if(!adVid.src.endsWith(srcUrl)){
+        adVid.src = srcUrl;
+        adVid.onloadedmetadata = playFromSaved;
+    } else {
+        playFromSaved();
+    }
+
+    adVid.style.display = 'block';
+    scr.style.transition = 'opacity 0.55s ease-in-out';
+    scr.classList.add('visible');
+}
+
+function pauseAdAndSaveTime(){
+    const adVid = document.getElementById('ad-vid');
+    if(adVid && adActiveMemory){
+        if(adVid.currentTime > 0) savedAdTime = adVid.currentTime;
+        adVid.pause();
+    }
+}
+
+function resumeAdIfRemembered(){
+    if(pdfCurrentTheme !== "tytani" || !adActiveMemory || !savedAdUrl) return;
+    showAdVideo(savedAdUrl, savedAdLoop, savedAdMuted, savedAdTime);
+}
+
+let lineupQueue = [];
+let lineupIndex = 0;
+let isLineupPlaying = false;
+let activeLineupVid = 'a';
+let lineupRunId = 0;
+let lineupImgTimer = null;
+
+function stopLineupSequence(){
+    lineupRunId++;
+    isLineupPlaying = false;
+    clearTimeout(lineupImgTimer);
+    const oldImg = document.getElementById('lineup-static-img');
+    if(oldImg) oldImg.style.display = 'none';
+    const vA = document.getElementById('lineup-vid-a');
+    const vB = document.getElementById('lineup-vid-b');
+    if(vA){ vA.pause(); vA.style.display = 'none'; }
+    if(vB){ vB.pause(); vB.style.display = 'none'; }
+}
+
+function startLineupSequence(list){
+    if(pdfCurrentTheme !== "tytani" || !Array.isArray(list) || list.length === 0) return;
+    stopLineupSequence();
+    pauseAdAndSaveTime();
+    const adA = document.getElementById('ad-vid');
+    const adB = document.getElementById('ad-vid-b');
+    if(adA){ adA.style.display = 'none'; adA.style.opacity = 1; adA.style.transform = 'translateX(0%)'; }
+    if(adB){ adB.style.display = 'none'; adB.style.opacity = 1; adB.style.transform = 'translateX(0%)'; }
+
+    lineupQueue = list;
+    lineupIndex = 0;
+    isLineupPlaying = true;
+    activeLineupVid = 'a';
+    playNextLineupItem(true);
+
+}
+function playNextLineupItem(isFirst){
+    const currentRun = lineupRunId;
+    if(!isLineupPlaying || lineupIndex >= lineupQueue.length){
+        finishLineupSequence();
+        return;
+    }
+
+    const srcUrl = lineupQueue[lineupIndex];
+    const currEl = document.getElementById(activeLineupVid === 'a' ? 'ad-vid' : 'ad-vid-b');
+    const prevEl = document.getElementById(activeLineupVid === 'a' ? 'ad-vid-b' : 'ad-vid');
+
+    // Wyczyść stare handlery, żeby nic z poprzedniego testu nie przeskakiwało!
+    [currEl, prevEl].forEach(v => {
+        if(v){ v.onended = null; v.onerror = null; v.ontimeupdate = null; }
+    });
+
+    // 1. Obsługa statycznego zdjęcia (.png / .jpg / .webp) na 5 sekund
+    if(/\.(png|jpg|jpeg|webp)$/i.test(srcUrl)){
+        if(currEl){ currEl.pause(); currEl.style.display = 'none'; }
+        if(prevEl){ prevEl.pause(); prevEl.style.display = 'none'; }
+        let imgEl = document.getElementById('lineup-static-img');
+        if(!imgEl){
+            imgEl = document.createElement('img');
+            imgEl.id = 'lineup-static-img';
+            imgEl.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:20;';
+            document.body.appendChild(imgEl);
+        }
+        imgEl.src = srcUrl;
+        imgEl.style.display = 'block';
+        clearTimeout(lineupImgTimer);
+        lineupImgTimer = setTimeout(() => {
+            if(currentRun !== lineupRunId || !isLineupPlaying) return;
+            imgEl.style.display = 'none';
+            lineupIndex++;
+            playNextLineupItem(false);
+        }, 5000);
+        return;
+    }
+
+    // 2. Obsługa pliku wideo (.mp4 / .webm)
+    const oldImg = document.getElementById('lineup-static-img');
+    if(oldImg) oldImg.style.display = 'none';
+
+    if(!currEl){
+        lineupIndex++;
+        playNextLineupItem(false);
+        return;
+    }
+
+    currEl.src = srcUrl;
+    currEl.loop = false;
+    currEl.muted = false;
+    currEl.style.display = 'block';
+    currEl.style.opacity = '1';
+    currEl.style.transform = 'translateX(0%)';
+    if(prevEl){ prevEl.pause(); prevEl.style.display = 'none'; }
+
+    const advanceNext = () => {
+        if(currentRun !== lineupRunId || !isLineupPlaying) return;
+        currEl.onended = null;
+        currEl.onerror = null;
+        activeLineupVid = (activeLineupVid === 'a') ? 'b' : 'a';
+        lineupIndex++;
+        playNextLineupItem(false);
+    };
+
+    currEl.onended = advanceNext;
+    currEl.onerror = advanceNext;
+    currEl.play().catch(advanceNext);
+}
+
+function finishLineupSequence(){
+    lineupRunId++;
+    clearTimeout(lineupImgTimer);
+    const oldImg = document.getElementById('lineup-static-img');
+    if(oldImg) oldImg.style.display = 'none';
+    isLineupPlaying = false;
+    lineupQueue = [];
+    const adA = document.getElementById('ad-vid');
+    const adB = document.getElementById('ad-vid-b');
+
+    const cleanupAndResume = () => {
+        [adA, adB].forEach(v => {
+            if(v){
+                v.onended = null;
+                v.onerror = null;
+                v.ontimeupdate = null;
+                v.pause();
+                v.style.transition = 'none';
+                v.style.transform = 'translateX(0%)';
+                v.style.opacity = 1;
+            }
+        });
+        if(adB) adB.style.display = 'none';
+
+        if(pdfCurrentTheme === "tytani" && adActiveMemory && savedAdUrl){
+            showAdVideo(savedAdUrl, savedAdLoop, savedAdMuted, savedAdTime);
+        } else {
+            const scr = document.getElementById('slide-screen');
+            if(scr){ scr.style.transition = 'none'; scr.classList.remove('visible'); }
+            if(adA){ adA.pause(); adA.style.display = 'none'; }
+        }
+    };
+
+    if(pdfCurrentTheme === 'tytani'){
+        playTytaniCanvasStinger(cleanupAndResume);
+    } else {
+        cleanupAndResume();
+    }
+}
+
+function controlAdVideo(cmd, val){
+    const adVid = document.getElementById('ad-vid');
+    if(!adVid) return;
+    if(cmd === 'play') adVid.play().catch(()=>{});
+    if(cmd === 'pause') adVid.pause();
+    if(cmd === 'loop') adVid.loop = !!val;
+    if(cmd === 'mute') adVid.muted = !!val;
+}
+
+const mqttLib = document.createElement('script');
+mqttLib.src = "mqtt.min.js";
+mqttLib.onload = () => {
+    const brokerUrl = ["wss", "://", "broker", ".", "hivemq", ".", "com", ":8884/mqtt"].join("");
+    client = mqtt.connect(brokerUrl, {
+        reconnectPeriod: 2000,
+        keepalive: 30
+    });
+
+    client.on("connect", () => {
+        client.subscribe(TOPIC_PREFIX + "pdf");
+        client.subscribe(TOPIC_PREFIX + "chyron");
+        client.subscribe(TOPIC_PREFIX + "slide_item/#");
+        client.subscribe(TOPIC_PREFIX + "theme");
+        client.subscribe(TOPIC_PREFIX + "tournament");
+        client.subscribe(TOPIC_PREFIX + "blackout");
+        client.subscribe(TOPIC_PREFIX + "lightshow");
+    });
+
+        client.on("message", (topic, message, packet) => {
+        try {
+            const d = JSON.parse(message.toString());
+            if(topic===TOPIC_PREFIX+'chyron'){
+                const bar=document.getElementById('pdf-chyron');
+                bar.style.display=d.active && d.msg?'flex':'none';
+                bar.querySelector('b').textContent=d.tag||'KOMUNIKAT';
+                bar.querySelector('span').textContent=d.msg||''; return;
+            }
+            if(packet?.retain && topic===TOPIC_PREFIX+"pdf" && d.action!=="setHolidayOverlay") return;
+            if (topic === TOPIC_PREFIX + "lightshow") {
+                if (d.action === 'motion') { if(!packet?.retain && Math.abs(Date.now()-d.ts)<5000) window.musicMotion(d.mode); }
+                else if (d.action === 'start') window.startLocalLightShow(d.mode, d.bpm);
+                else window.stopLocalLightShow();
+                return;
+            }
+            if (topic.startsWith(TOPIC_PREFIX + "slide_item/")) {
+                if (d.img) cachedSlides[d.idx] = d.img;
+                return;
+            }
+                if (topic === TOPIC_PREFIX + "blackout") {
+                const pb = document.getElementById('pdf-blackout');
+                if(pb) pb.classList.toggle('active', !!d.active);
+            }
+            if (d.action === 'showSlideIdx'){
+                if (cachedSlides[d.idx]) showSlide(cachedSlides[d.idx]);
+                else if (d.img) { cachedSlides[d.idx] = d.img; showSlide(d.img); }
+            }
+            if (d.action === 'showSlide') showSlide(d.img);
+            if (d.action === 'setHolidayOverlay') {
+    const frame = document.getElementById('holiday-ad-frame');
+    if (frame) {
+        frame.style.display = d.enabled ? 'block' : 'none';
+    }
+    return; // <-- KLUCZOWE: zatrzymuje dalszy kod, żeby nic nie zgasiło ramki po ułamku sekundy!
+}
+            if (d.action === 'showUrl') showWebUrl(d.url);
+            if (d.action === 'playVideo' || d.action === 'ytPlay') ytControl('playVideo');
+            if (d.action === 'pauseVideo' || d.action === 'ytPause') ytControl('pauseVideo');
+            if (d.action === 'hideSlide') hideSlideWithStinger();
+            if (d.action === 'playStinger') {
+            triggerFullStinger(null,null,d.token);
+}
+            if(d.action === 'hideSlideSilent') { pauseAdAndSaveTime(); clearVideoLayer(); const scr=document.getElementById('slide-screen'); scr.style.transition='none'; scr.classList.remove('visible'); }
+            if (d.action === 'playStingerOnly'){
+                const vid = document.getElementById('stinger-vid');
+                if(vid){
+                    vid.pause();
+                    vid.currentTime = 0;
+                    vid.style.opacity = 1;
+                    vid.play().catch(() => { vid.style.opacity = 0; });
+                    vid.onended = () => { vid.style.opacity = 0; };
+                }
+            }
+            if (d.action === 'showAdVideo') showAdVideo(d.url, d.loop, d.muted);
+            if (d.action === 'adPlay') controlAdVideo('play');
+            if (d.action === 'adPause') controlAdVideo('pause');
+            if (d.action === 'adLoop') controlAdVideo('loop', d.loop);
+            if (d.action === 'adMute') controlAdVideo('mute', d.muted);
+            if (d.action === 'stopAdPermanent') { adActiveMemory = false; hideSlideWithStinger(); }
+            if (d.action === 'pauseAd') pauseAdAndSaveTime();
+            if (d.action === 'resumeAd') resumeAdIfRemembered();
+            if (topic === TOPIC_PREFIX + "theme" && d.theme) {
+                if(pdfCurrentTheme !== d.theme){
+                    clearVideoLayer(); adActiveMemory=false; savedAdUrl=''; savedAdTime=0;
+                    document.getElementById('slide-screen').classList.remove('visible');
+                    window.stopLocalLightShow?.(true);
+                }
+                pdfCurrentTheme = d.theme;
+                stingerEl.src = (d.theme === 'tytani') ? 'stinger_tytani.webm' : 'stinger_samochodowka_pzs4.webm.webm';
+                stingerEl.load();
+            }
+            if (d.action === 'startLineup') startLineupSequence(d.list);
+            if (d.action === 'stopLineup') finishLineupSequence();
+
+        } catch (e) { console.error(e); }
+    });
+};
+document.head.appendChild(mqttLib);
+</script>
+<div id="telebim-lightshow-layer" style="display:none; position:fixed; inset:0; z-index:999999; background:#000; overflow:hidden; align-items:center; justify-content:center; flex-direction:column; text-align:center; pointer-events:none;">
+    <div id="lightshow-beams-wrap" style="display:none; position:absolute; inset:-35%; pointer-events:none;">
+        <div class="ls-cone ls-cone-1"></div>
+        <div class="ls-cone ls-cone-2"></div>
+        <div class="ls-cone ls-cone-3"></div>
+        <div class="ls-cone ls-cone-4"></div>
+    </div>
+    <div id="lightshow-text" style="display:none; position:relative; z-index:2; color:#fff; font-family:sans-serif; font-weight:900; text-transform:uppercase; padding:20px;"></div>
+</div>
+
+<style>
+.ls-cone {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 155vmax;
+    height: 155vmax;
+    margin-left: -77.5vmax;
+    margin-top: -77.5vmax;
+    mix-blend-mode: screen;
+    will-change: transform, opacity;
+    transition: opacity 0.12s ease;
+}
+.ls-cone-1 {
+    background: conic-gradient(from 0deg,
+        transparent 0deg, #ffd60a 12deg, transparent 22deg,
+        transparent 72deg, #ff0054 84deg, transparent 94deg,
+        transparent 144deg, #00f5d4 156deg, transparent 166deg,
+        transparent 216deg, #0077b6 228deg, transparent 238deg,
+        transparent 288deg, #ffffff 298deg, transparent 308deg);
+    animation: lsOrbitCW var(--ls-dur, 4s) linear infinite;
+}
+.ls-cone-2 {
+    background: conic-gradient(from 36deg,
+        transparent 0deg, #ffffff 10deg, transparent 20deg,
+        transparent 90deg, #ffe600 104deg, transparent 114deg,
+        transparent 180deg, #ff006e 194deg, transparent 204deg,
+        transparent 270deg, #3a86ff 284deg, transparent 294deg);
+    animation: lsOrbitCCW calc(var(--ls-dur, 4s) * 1.2) linear infinite;
+}
+.ls-cone-3 {
+    background: conic-gradient(from 18deg,
+        transparent 0deg, #00e676 9deg, transparent 18deg,
+        transparent 120deg, #ffd60a 130deg, transparent 140deg,
+        transparent 240deg, #00bbf9 250deg, transparent 260deg);
+    animation: lsOrbitCW calc(var(--ls-dur, 4s) * 0.75) linear infinite;
+}
+.ls-cone-4 { display: none; }
+
+/* Punktowy strzał reflektora (sugestia sędziego): */
+.ls-spot-blast {
+    position: absolute;
+    width: 55vmax;
+    height: 55vmax;
+    margin-left: -27.5vmax;
+    margin-top: -27.5vmax;
+    border-radius: 50%;
+    mix-blend-mode: screen;
+    pointer-events: none;
+    will-change: transform, opacity;
+    animation: lsSpotFire 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes lsSpotFire {
+    0%   { transform: scale(0.1); opacity: 1; }
+    30%  { transform: scale(1.1); opacity: 1; }
+    100% { transform: scale(1.5); opacity: 0; }
+}
+
+/* Efekt Pawła: zbieganie wszystkich wiązek w 1 potężny promień strzelający w konkretną stronę! */
+.ls-mega-beam {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 165vmax;
+    height: 165vmax;
+    margin-left: -82.5vmax;
+    margin-top: -82.5vmax;
+    mix-blend-mode: screen;
+    pointer-events: none;
+    animation: lsMegaConvergence 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes lsMegaConvergence {
+    0%   { transform: rotate(var(--ang-start, 0deg)) scale(0.8); opacity: 0.4; }
+    35%  { transform: rotate(var(--ang-hit, 45deg)) scale(1.15); opacity: 1; }
+    100% { transform: rotate(var(--ang-end, 70deg)) scale(1.25); opacity: 0; }
+}
+
+@keyframes lsOrbitCW {
+    0%   { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+@keyframes lsOrbitCCW {
+    0%   { transform: rotate(360deg); }
+    100% { transform: rotate(0deg); }
+}
+@keyframes lsFlashlightPulse {
+    0%, 100% { transform: scale(1); text-shadow: 0 0 30px #ffbe0b, 0 0 80px #ffbe0b; }
+    50%      { transform: scale(1.08); text-shadow: 0 0 60px #ffffff, 0 0 140px #ffbe0b; }
+}
+</style>
+
+<script>
+(function(){
+    let lsTimer = null;
+    let lsStep = 0;
+
+        function stopLocalLightShow(instant = false){
+        window.stopMusicMotion?.();
+        clearInterval(lsTimer);
+        lsTimer = null;
+        const layer = document.getElementById('telebim-lightshow-layer');
+        const wrap = document.getElementById('lightshow-beams-wrap');
+        const txt = document.getElementById('lightshow-text');
+        if(!layer) return;
+
+        if(instant){
+            layer.style.transition = 'none';
+            layer.style.opacity = '0';
+            layer.style.display = 'none';
+            if(wrap) wrap.style.display = 'none';
+            if(txt) txt.style.display = 'none';
+            return;
+        }
+
+        // Płynne przygasanie świateł przez 1.2 sekundy (odsłaniające Kolejność meczów pod spodem!):
+        layer.style.transition = 'opacity 1.2s ease-out';
+        layer.style.opacity = '0';
+        setTimeout(() => {
+            if(layer.style.opacity === '0'){
+                layer.style.display = 'none';
+                if(wrap) wrap.style.display = 'none';
+                if(txt) txt.style.display = 'none';
+            }
+        }, 1250);
+    }
+
+        function startLocalLightShow(mode, bpm){
+        if (['strobe','pulse','colors','automix','scanner'].includes(mode)) { window.musicMotion(mode==='colors'?'gold':'cross'); return; }
+        window.stopMusicMotion?.();
+        if (typeof lsTimer !== 'undefined' && lsTimer) { clearInterval(lsTimer); lsTimer = null; }
+        lsStep = 0;
+
+        const layer = document.getElementById('telebim-lightshow-layer');
+        const wrap = document.getElementById('lightshow-beams-wrap');
+        const txt = document.getElementById('lightshow-text');
+        if(!layer) return;
+
+        layer.style.backgroundImage = 'none';
+        layer.style.background = '';
+        layer.style.opacity = '1';
+        layer.style.display = 'flex';
+        layer.style.transition = 'none';
+        if(wrap) wrap.classList.remove('ls-wide-show');
+        if(txt){ txt.style.display = 'none'; txt.innerHTML = ''; }
+
+        const safeBpm = Math.max(60, Math.min(200, parseInt(bpm) || 128));
+        const beatMs = Math.max(140, Math.round(60000 / safeBpm));
+        const durSec = Math.max(1.8, (beatMs * 8) / 1000);
+
+        if(wrap){
+            if(mode === 'flashlights' || mode === 'birthday_boss'){
+                wrap.style.display = 'none';
+            } else {
+                wrap.style.setProperty('--ls-dur', `${durSec}s`);
+                wrap.style.display = 'block';
+            }
+        }
+
+        if(mode === 'automix'){
+            clearInterval(window._autoMixInterval);
+            const sequence = ['pulse', 'scanner', 'colors', 'pulse', 'strobe', 'scanner'];
+            let seqIdx = 0;
+            startLocalLightShow(sequence[0], safeBpm);
+            window._autoMixInterval = setInterval(() => {
+                const l = document.getElementById('telebim-lightshow-layer');
+                if(!l || l.style.display === 'none' || l.style.opacity === '0'){
+                    clearInterval(window._autoMixInterval);
+                    return;
+                }
+                seqIdx = (seqIdx + 1) % sequence.length;
+                startLocalLightShow(sequence[seqIdx], safeBpm);
+            }, Math.max(3500, beatMs * 8));
+            return;
+        }
+            else if(mode === 'strobe'){
+            // TWARDY STROBOSKOP: ostre cięcie (zero płynnych przejść) + spokojniejszy, rzadszy rytm (co 1.5 bitu!)
+            const colors = ['#ffffff', '#ff0054', '#00f5d4', '#ffd60a', '#0077b6', '#ff006e'];
+            const strobeInterval = Math.max(550, Math.round(beatMs * 1.5));
+            layer.style.backgroundColor = '#000000';
+
+            const triggerHardStrobe = () => {
+                const c = colors[lsStep % colors.length];
+                lsStep++;
+                layer.style.transition = 'none';
+                layer.style.backgroundColor = c;
+                setTimeout(() => {
+                    if(lsTimer){
+                        layer.style.transition = 'none';
+                        layer.style.backgroundColor = '#000000';
+                    }
+                }, 75);
+            };
+            triggerHardStrobe();
+            lsTimer = setInterval(triggerHardStrobe, strobeInterval);
+        }
+        else if(mode === 'pulse'){
+            // MIĘKKI PULS BASU: łagodne napompowanie kolorem i płynne wygaszanie w rytm bitu
+            const colors = ['#ff0054', '#00f5d4', '#ffd60a', '#ffffff', '#0077b6', '#ff006e'];
+            const attackMs = Math.max(80, Math.round(beatMs * 0.25));
+            const releaseMs = Math.max(180, Math.round(beatMs * 0.65));
+
+            const fireSoftPulse = () => {
+                const c = colors[lsStep % colors.length];
+                lsStep++;
+                layer.style.transition = `background-color ${attackMs}ms ease-in`;
+                layer.style.backgroundColor = c;
+                setTimeout(() => {
+                    if(lsTimer){
+                        layer.style.transition = `background-color ${releaseMs}ms ease-out`;
+                        layer.style.backgroundColor = '#020204';
+                    }
+                }, attackMs);
+            };
+            fireSoftPulse();
+            lsTimer = setInterval(fireSoftPulse, beatMs);
+        }
+        else if(mode === 'colors'){
+            layer.style.transition = 'background-color 0.25s ease';
+            const palette = ['#00509d', '#ffd60a', '#ffe600', '#0077b6', '#ffd60a', '#ffffff'];
+            layer.style.backgroundColor = palette[0];
+            lsTimer = setInterval(() => {
+                lsStep++;
+                layer.style.backgroundColor = palette[lsStep % palette.length];
+            }, Math.max(450, beatMs));
+        }
+        else if(mode === 'scanner'){
+            layer.style.backgroundColor = '#000000';
+        }
+        else if(mode === 'clap_party'){
+            const palette = ['#00509d', '#ffd60a', '#050505', '#ff0054'];
+            lsTimer = setInterval(() => {
+                layer.style.backgroundColor = palette[lsStep % palette.length];
+                lsStep++;
+            }, Math.max(450, beatMs));
+
+            const pulseSec = (beatMs / 1000).toFixed(2);
+            txt.style.display = 'block';
+            txt.innerHTML = `
+                <div style="font-size:155px; line-height:1; animation: lsFlashlightPulse ${pulseSec}s infinite;">👏🔥👏</div>
+                <div style="font-size:84px; margin-top:18px; color:#ffffff; text-shadow: 0 6px 25px #000; letter-spacing:3px; animation: lsFlashlightPulse ${pulseSec}s infinite;">WSZYSCY KLASZCZEMY!</div>
+            `;
+        }
+        else if(mode === 'birthday_boss'){
+            layer.style.transition = 'background 0.4s ease';
+            layer.style.background = 'radial-gradient(circle at center, #10254a 0%, #050a18 85%)';
+
+            const pulseSec = (beatMs / 1000).toFixed(2);
+            txt.style.display = 'flex';
+            txt.style.flexDirection = 'column';
+            txt.style.alignItems = 'center';
+            txt.innerHTML = `
+                <img src="logo_av.png" alt="Audio & Video Paweł Seba" style="max-height:460px; width:auto; margin-bottom:14px; filter:drop-shadow(0 8px 28px rgba(0,0,0,0.85)); animation: lsFlashlightPulse ${pulseSec}s infinite;">
+                <div style="font-size:74px; color:#ffd60a; text-shadow: 0 6px 25px #000; letter-spacing:2px; line-height:1.15;">🎂 DZIŚ SZEF AV(SEBA) MA URODZINY! 🎂</div>
+                <div style="font-size:38px; margin-top:18px; color:#ffffff; background:rgba(0,0,0,0.65); padding:15px 32px; border-radius:16px; border:3px solid #ffd60a; text-shadow: 0 4px 12px #000; line-height:1.35;">PROSIMY NIE UCISZAĆ Z DOŁU, ŻE ZA GŁOŚNO MUZYKA — RAZ W ROKU MOŻNA W PEŁNI WYKORZYSTAĆ POTENCJAŁ TEJ HALI!😁🔊🔥</div>
+            `;
+        }
+        else if(mode === 'flashlights'){
+            layer.style.backgroundColor = '#000000';
+            txt.style.display = 'block';
+            txt.innerHTML = `
+                <div style="font-size:150px; line-height:1; animation: lsFlashlightPulse 1.2s infinite;">🔦📱</div>
+                <div style="font-size:82px; margin-top:20px; color:#ffbe0b; letter-spacing:3px; animation: lsFlashlightPulse 1.2s infinite;">WSZYSCY LATARKI W GÓRĘ!</div>
+            `;
+        }
+    }
+
+    function stopLocalLightShow(instant = false){
+        window.stopMusicMotion?.();
+        clearInterval(window._autoMixInterval);
+        if (typeof lsTimer !== 'undefined' && lsTimer) { clearInterval(lsTimer); lsTimer = null; }
+        const layer = document.getElementById('telebim-lightshow-layer');
+        if(!layer) return;
+        layer.style.transition = instant ? 'none' : 'opacity 0.5s ease-out';
+        layer.style.opacity = '0';
+        setTimeout(() => {
+            if(layer.style.opacity === '0') layer.style.display = 'none';
+        }, instant ? 0 : 520);
+    }
+    window.startLocalLightShow = startLocalLightShow;
+    window.stopLocalLightShow = stopLocalLightShow;
+})();
+</script>
+<!-- ŚWIĄTECZNA OTOCZKA NA REKLAMY TYTANÓW (LEKKA 60 FPS, TYLKO NAROŻNIKI + LAMPKI) -->
+<div id="holiday-ad-frame" style="display:none; position:fixed; inset:0; z-index:99990; pointer-events:none;">
+    <img src="ramka_reklamy.png" alt="" style="width:100%; height:100%; object-fit:fill; display:block;">
+</div>
+<div id="pdf-chyron" style="display:none;position:fixed;bottom:2.2vh;left:4vw;width:92vw;min-height:6vh;z-index:45;background:#101827;color:white;border:3px solid #ffcc00;border-radius:12px;align-items:center;font: bold 1.5vw Arial;overflow:hidden;pointer-events:none"><b style="background:#b91c1c;padding:1vh 1vw;flex-shrink:0"></b><span style="padding:1vh 1vw;overflow-wrap:anywhere"></span></div><script>
+(()=>{let last=0;const el=document.createElement('div');el.style.cssText='display:none;position:fixed;inset:0;z-index:999998;pointer-events:none;background:#101827;overflow:hidden';document.body.appendChild(el);
+const beams=Array.from({length:6},(_,i)=>{const b=document.createElement('div');b.style.cssText='position:absolute;top:-15%;left:'+ (8+i*16)+'%;width:18%;height:125%;transform-origin:50% 0%;opacity:.45;clip-path:polygon(47% 0,53% 0,100% 100%,0 100%);transition:transform 2.8s ease-in-out,background 2.8s ease-in-out;background:linear-gradient(#64748b,transparent)';el.appendChild(b);return b;});
+window.stopMusicMotion=()=>{el.style.display='none';};
+window.musicMotion=mode=>{const now=performance.now();if(now-last<2800&&el.style.display==='block')return;last=now;window.stopLocalLightShow?.(true);el.style.display='block';const angles={gold:[-30,-20,-10,10,20,30],blue:[30,20,10,-10,-20,-30],cross:[35,20,10,-10,-20,-35],wide:[-45,-30,-15,15,30,45],build:[-12,-8,-4,4,8,12],drop:[-50,-30,-10,10,30,50]}[mode]||[25,15,5,-5,-15,-25];beams.forEach((b,i)=>{b.style.transform='rotate('+angles[i]+'deg)';b.style.background='linear-gradient('+(mode==='gold'?'#a58a50':mode==='blue'?'#507aa5':i%2?'#a58a50':'#507aa5')+',transparent)';});};})();
+</script></body>
+</html>
